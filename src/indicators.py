@@ -1,0 +1,7 @@
+from __future__ import annotations
+
+import pandas as pd
+
+
+def moving_average(series: pd.Series, window: int) -> pd.Series:
+    return series.rolling(window=window, min_periods=window).mean()

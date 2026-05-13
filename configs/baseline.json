@@ -1,0 +1,28 @@
+{
+  "data_path": "data/aapl_daily.csv",
+  "date_column": "date",
+  "price_column": "close",
+  "fast_window": 5,
+  "slow_window": 20,
+  "costs": {
+    "commission_rate": 0.0005,
+    "min_commission": 5.0,
+    "stamp_tax_rate": 0.0005,
+    "slippage_rate": 0.0002,
+    "notional": 10000.0
+  },
+  "labels": {
+    "horizon_days": 5,
+    "train_ratio": 0.7,
+    "output_path": "outputs/future_5d_labels.csv"
+  },
+  "ml_baseline": {
+    "learning_rate": 0.1,
+    "epochs": 1000,
+    "l2": 0.001,
+    "threshold": 0.5,
+    "prediction_output_path": "outputs/logistic_predictions.csv",
+    "metrics_output_path": "outputs/logistic_metrics.json"
+  },
+  "output_path": "outputs/baseline_equity.csv"
+}
