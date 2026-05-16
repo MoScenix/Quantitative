@@ -12,9 +12,9 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from src.classification_metrics import binary_classification_metrics
-from src.cnn_model import SmallTemporalCNN
+from src.model import SmallTemporalCNN
 from src.costs import load_trading_cost_config, round_trip_cost_threshold
-from src.data import load_ohlcv
+from src.data import get_primary_data_entry, load_ohlcv_entry
 from src.labels import add_future_return_label
 from src.sequence_features import (
     add_daily_sequence_features,
@@ -65,7 +65,7 @@ def main() -> None:
     label_cfg = cfg["labels"]
     set_seed(int(cnn_cfg["seed"]))
 
-    df = load_ohlcv(cfg["data_path"], cfg["date_column"])
+    df = load_ohlcv_entry(get_primary_data_entry(cfg), cfg["date_column"])
     df = add_daily_sequence_features(df)
 
     cost_cfg = load_trading_cost_config(cfg["costs"])

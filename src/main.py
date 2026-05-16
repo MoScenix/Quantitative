@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.backtest import run_long_only_backtest
 from src.costs import load_trading_cost_config, round_trip_cost_threshold
-from src.data import load_ohlcv
+from src.data import get_primary_data_entry, load_ohlcv_entry
 from src.labels import add_future_return_label
 from src.metrics import summarize_backtest
 from src.split import chronological_train_test_split
@@ -29,7 +29,7 @@ def main() -> None:
     cfg = load_config(args.config)
     cost_cfg = load_trading_cost_config(cfg["costs"])
 
-    df = load_ohlcv(cfg["data_path"], cfg["date_column"])
+    df = load_ohlcv_entry(get_primary_data_entry(cfg), cfg["date_column"])
     signal = moving_average_crossover(
         df,
         price_column=cfg["price_column"],

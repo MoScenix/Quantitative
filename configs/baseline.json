@@ -1,5 +1,18 @@
 {
-  "data_path": "data/aapl_daily.csv",
+  "data": [
+    {
+      "ticker": "AAPL",
+      "path": "data/peers/AAPL.csv"
+    },
+    {
+      "ticker": "MSFT",
+      "path": "data/peers/MSFT.csv"
+    },
+    {
+      "ticker": "GOOGL",
+      "path": "data/peers/GOOGL.csv"
+    }
+  ],
   "date_column": "date",
   "price_column": "close",
   "fast_window": 5,
