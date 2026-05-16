@@ -59,6 +59,24 @@ def build_sequence_dataset(
     )
 
 
+def split_sequence_dataset_by_time(
+    X: np.ndarray,
+    y: np.ndarray,
+    row_indices: np.ndarray,
+    train_ratio: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    if not 0.0 < train_ratio < 1.0:
+        raise ValueError("train_ratio must be between 0 and 1")
+    split_index = int(len(X) * train_ratio)
+    return (
+        X[:split_index],
+        y[:split_index],
+        X[split_index:],
+        y[split_index:],
+        row_indices[split_index:],
+    )
+
+
 def standardize_sequence_train(
     X: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
