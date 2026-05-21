@@ -10,11 +10,12 @@ import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
+from tqdm import tqdm
 
 from src.classification_metrics import binary_classification_metrics
 from src.model import SmallTemporalCNN
 from src.costs import load_trading_cost_config, round_trip_cost_threshold
-from src.data import get_data_entries, load_ohlcv_entry
+from src.data import load_panel_ohlcv
 from src.labels import add_future_return_label
 from src.sequence_features import (
     add_daily_sequence_features,
@@ -41,12 +42,30 @@ def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def get_device() -> torch.device:
+    if not torch.cuda.is_available():
+        return torch.device("cpu")
+
+    try:
+        test_tensor = torch.zeros(1, device="cuda")
+        _ = test_tensor + 1
+        torch.cuda.synchronize()
+    except Exception as exc:
+        print(f"cuda unavailable, fallback to cpu: {exc}")
+        return torch.device("cpu")
+
+    return torch.device("cuda")
 
 
 def predict_proba(
     model: nn.Module,
     X: np.ndarray,
     batch_size: int,
+    device: torch.device,
 ) -> np.ndarray:
     model.eval()
     probs: list[np.ndarray] = []
@@ -54,13 +73,15 @@ def predict_proba(
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
     with torch.no_grad():
         for (features,) in loader:
+            features = features.to(device)
             logits = model(features)
             probs.append(torch.sigmoid(logits).cpu().numpy())
     return np.concatenate(probs)
 
 
 def build_ticker_dataset(
-    entry: dict,
+    ticker: str,
+    ticker_df: pd.DataFrame,
     cfg: dict,
     feature_columns: list[str],
     cost_threshold: float,
@@ -70,8 +91,7 @@ def build_ticker_dataset(
     horizon = int(label_cfg["horizon_days"])
     label_column = f"label_return_gt_cost_{horizon}d"
 
-    df = load_ohlcv_entry(entry, cfg["date_column"])
-    df = add_daily_sequence_features(df)
+    df = add_daily_sequence_features(ticker_df)
     labeled = add_future_return_label(
         df,
         price_column=cfg["price_column"],
@@ -90,7 +110,6 @@ def build_ticker_dataset(
         row_indices,
         train_ratio=float(label_cfg["train_ratio"]),
     )
-    ticker = entry.get("ticker", "UNKNOWN").upper()
     return {
         "ticker": ticker,
         "labeled": labeled,
@@ -108,6 +127,8 @@ def main() -> None:
     cnn_cfg = cfg["cnn_baseline"]
     label_cfg = cfg["labels"]
     set_seed(int(cnn_cfg["seed"]))
+    device = get_device()
+    print(f"device: {device}")
 
     cost_cfg = load_trading_cost_config(cfg["costs"])
     horizon = int(label_cfg["horizon_days"])
@@ -115,14 +136,16 @@ def main() -> None:
     future_return_column = f"future_return_{horizon}d"
 
     feature_columns = cnn_cfg.get("feature_columns") or default_sequence_feature_columns()
+    panel_df = load_panel_ohlcv(cfg)
     ticker_datasets = [
         build_ticker_dataset(
-            entry,
+            ticker,
+            ticker_df.reset_index(drop=True),
             cfg=cfg,
             feature_columns=feature_columns,
             cost_threshold=round_trip_cost_threshold(cost_cfg),
         )
-        for entry in get_data_entries(cfg)
+        for ticker, ticker_df in panel_df.groupby("ticker", sort=True)
     ]
 
     X_train = np.concatenate([dataset["X_train"] for dataset in ticker_datasets])
@@ -154,7 +177,7 @@ def main() -> None:
         in_channels=len(feature_columns),
         hidden_channels=int(cnn_cfg["hidden_channels"]),
         dropout=float(cnn_cfg["dropout"]),
-    )
+    ).to(device)
     loss_fn = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -163,20 +186,33 @@ def main() -> None:
     )
 
     epoch_losses: list[float] = []
-    for _ in range(int(cnn_cfg["epochs"])):
-        model.train()
-        batch_losses: list[float] = []
-        for features, labels in train_loader:
-            optimizer.zero_grad()
-            logits = model(features)
-            loss = loss_fn(logits, labels)
-            loss.backward()
-            optimizer.step()
-            batch_losses.append(float(loss.item()))
-        epoch_losses.append(float(np.mean(batch_losses)))
+    epochs = int(cnn_cfg["epochs"])
+    total_steps = epochs * len(train_loader)
+    with tqdm(total=total_steps, desc="training") as progress:
+        for epoch in range(epochs):
+            model.train()
+            batch_losses: list[float] = []
+            for features, labels in train_loader:
+                features = features.to(device)
+                labels = labels.to(device)
+                optimizer.zero_grad()
+                logits = model(features)
+                loss = loss_fn(logits, labels)
+                loss.backward()
+                optimizer.step()
+                batch_loss = float(loss.item())
+                batch_losses.append(batch_loss)
+                progress.update(1)
+                progress.set_postfix(
+                    epoch=f"{epoch + 1}/{epochs}",
+                    loss=f"{np.mean(batch_losses):.4f}",
+                )
+            epoch_loss = float(np.mean(batch_losses))
+            epoch_losses.append(epoch_loss)
+            print(f"epoch={epoch + 1} train_loss={epoch_loss:.4f}")
 
-    train_prob = predict_proba(model, X_train, int(cnn_cfg["batch_size"]))
-    test_prob = predict_proba(model, X_test, int(cnn_cfg["batch_size"]))
+    train_prob = predict_proba(model, X_train, int(cnn_cfg["batch_size"]), device)
+    test_prob = predict_proba(model, X_test, int(cnn_cfg["batch_size"]), device)
 
     threshold = float(cnn_cfg["threshold"])
     train_metrics = binary_classification_metrics(y_train, train_prob, threshold)
@@ -230,6 +266,7 @@ def main() -> None:
     metrics = {
         "train_rows": len(X_train),
         "test_rows": len(X_test),
+        "device": str(device),
         "train_rows_by_ticker": {
             dataset["ticker"]: len(dataset["X_train"]) for dataset in ticker_datasets
         },
